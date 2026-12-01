@@ -71,8 +71,8 @@ TOOL_NAME = os.environ.get("BASH_TOOL_NAME") or "bash"
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", TOOL_NAME):
     sys.exit("BASH_TOOL_NAME must be 1-64 letters, digits, '_' or '-'.")
 # Assistant Core surfaces the tool is offered on. "app" (the web and mobile
-# apps) keeps it away from website widget visitors, messaging apps, voice
-# devices and the public API, where anyone the assistant talks to could run
+# apps) keeps it away from website widget visitors, messaging apps, devices
+# and the public API, where anyone the assistant talks to could run
 # commands.
 SURFACES = [
     s.strip()

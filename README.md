@@ -22,7 +22,7 @@ You can also put both settings in a `.env` file (see `.env.example`). To connect
 
 ## Where the tool is offered
 
-On Assistant Core the tool is offered only in the web and mobile apps (`BASH_SURFACES=app`), never to website widget visitors, messaging apps, voice devices or the public API, where anyone the assistant talks to could run commands. To widen it, list the surfaces: `BASH_SURFACES=app,api`. The admin can narrow this further, not widen it.
+On Assistant Core the tool is offered only in the web and mobile apps (`BASH_SURFACES=app`), never to website widget visitors, messaging apps, devices or the public API, where anyone the assistant talks to could run commands. To widen it, list the surfaces (`app`, `widget`, `api`, `messaging`, `device`): `BASH_SURFACES=app,api`. The admin can narrow this further, not widen it.
 
 ## When it asks first
 

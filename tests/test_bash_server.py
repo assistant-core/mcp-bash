@@ -117,6 +117,7 @@ def test_tool_is_offered_only_in_the_apps_by_default(monkeypatch):
     assert tool.meta["assistant_platform"] == {
         "surfaces": ["app"],
         "shell_argument": "command",
+        "timeout_seconds": 60,
     }
 
 
@@ -213,42 +214,52 @@ def test_concurrent_commands_are_limited(monkeypatch, tmp_path):
     assert sum("already running" in r.get("error", "") for r in results) == 1
 
 
-def test_working_directory_carries_over_but_env_does_not(monkeypatch, tmp_path):
+def test_nothing_carries_over_to_the_next_call(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "WORKDIR", tmp_path)
     sub = (tmp_path / "sub").resolve()
 
     first = run("mkdir sub && cd sub && export FOO=1; exit 3")
     second = run("pwd; echo ${FOO:-unset}")
 
+    # Where it ended is reported, for the next call to name.
     assert first["cwd"] == str(sub)
-    assert second["stdout"].split() == [str(sub), "unset"]
+    assert second["stdout"].split() == [str(tmp_path.resolve()), "unset"]
 
 
-def test_restart_goes_back_to_the_initial_directory(monkeypatch, tmp_path):
+def test_a_command_runs_in_the_directory_the_call_names(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "WORKDIR", tmp_path)
-    run("mkdir sub && cd sub")
+    sub = tmp_path / "sub"
+    sub.mkdir()
 
-    result = run("pwd", restart=True)
+    assert run("pwd", cwd=str(sub))["stdout"].strip() == str(sub.resolve())
+    # Relative to the initial directory.
+    assert run("pwd", cwd="sub")["stdout"].strip() == str(sub.resolve())
 
-    assert result["stdout"].strip() == str(tmp_path.resolve())
 
-
-def test_deleted_directory_falls_back_to_the_initial_one(monkeypatch, tmp_path):
+def test_a_missing_directory_is_an_error_and_runs_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "WORKDIR", tmp_path)
-    run("mkdir sub && cd sub")
-    (tmp_path / "sub").rmdir()
 
-    assert run("pwd")["stdout"].strip() == str(tmp_path.resolve())
+    result = run("touch ran", cwd="gone")
+
+    assert result["success"] is False
+    assert "not a directory" in result["error"]
+    assert not (tmp_path / "ran").exists()
 
 
-def test_timed_out_command_keeps_the_previous_directory(monkeypatch, tmp_path):
+def test_timed_out_command_reports_the_directory_it_started_in(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "WORKDIR", tmp_path)
-    run("mkdir sub && cd sub")
 
     timed_out = run("cd /; sleep 5", timeout_seconds=1)
 
-    assert timed_out["cwd"] == str((tmp_path / "sub").resolve())
-    assert run("pwd")["stdout"].strip() == timed_out["cwd"]
+    assert timed_out["cwd"] == str(tmp_path)
+
+
+def test_a_command_cannot_outlast_the_platform_call(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "WORKDIR", tmp_path)
+    monkeypatch.setattr(bash_server, "MAX_TIMEOUT_SECONDS", 1)
+
+    assert run("sleep 5", timeout_seconds=120)["timed_out"] is True
+    assert bash_server.MAX_TIMEOUT_SECONDS < bash_server.CALL_TIMEOUT_SECONDS <= 60
 
 
 def test_every_command_is_audited(monkeypatch, tmp_path):

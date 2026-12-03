@@ -2,8 +2,10 @@
 
 Anyone who can chat with the connected assistant can run commands as the
 user running this server. Use it only with assistants you trust, under a
-low-privilege account. BASH_WORKDIR is the starting directory, not a
-sandbox: commands can still `cd` anywhere the user can.
+low-privilege account. BASH_WORKDIR is the default directory, not a
+sandbox: commands can still `cd` anywhere the user can, and they run as the
+same user as this server and its connector, so they can read that user's
+files (the connector's `.env` included) and change this server.
 """
 
 import asyncio
@@ -31,7 +33,11 @@ if sys.platform == "win32":
     sys.stderr.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
 
-MAX_TIMEOUT_SECONDS = 120
+# Assistant Core waits at most 60 seconds for a tool (CALL_TIMEOUT_SECONDS asks
+# for all of them). A command must end before that: one still running when the
+# call is given up looks failed, and is tried again while it finishes.
+MAX_TIMEOUT_SECONDS = 55
+CALL_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_CHARS = 20_000
 # Long output keeps its start and its end, where errors usually are. The
 # middle is read and discarded so memory stays bounded however much a
@@ -82,9 +88,6 @@ SURFACES = [
 
 mcp = FastMCP("Bash")
 _running = 0
-# Where the last command ended; the next one starts there, like a terminal.
-# None means WORKDIR.
-_cwd: Path | None = None
 
 
 def command_env() -> dict[str, str]:
@@ -173,7 +176,13 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
     name=TOOL_NAME,
     # shell_argument: Assistant Core matches approval rules ("always allow
     # git status") against each command of this argument's command line.
-    meta={"assistant_platform": {"surfaces": SURFACES, "shell_argument": "command"}},
+    meta={
+        "assistant_platform": {
+            "surfaces": SURFACES,
+            "shell_argument": "command",
+            "timeout_seconds": CALL_TIMEOUT_SECONDS,
+        }
+    },
     annotations=ToolAnnotations(
         title="Run bash command",
         destructive_hint=True,
@@ -183,31 +192,32 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
 async def bash(
     command: Annotated[
         str,
-        "Bash command to run, for example `ls -la` or `git status`. The "
-        "working directory carries over to the next call, like a terminal; "
-        "environment variables, aliases and functions do not (`export` "
-        "lasts one call). Runs non-interactively; commands that read input "
+        "Bash command to run, for example `ls -la` or `git status`. Nothing "
+        "carries over to the next call: not the working directory, "
+        "environment variables, aliases or functions (`export` and `cd` "
+        "last one call). Runs non-interactively; commands that read input "
         "get end-of-file. Redirect the output of background jobs "
         "(`cmd > log 2>&1 &`).",
     ],
     timeout_seconds: Annotated[
         int,
-        "Seconds to wait before stopping the command, from 1 to 120.",
+        "Seconds to wait before stopping the command, from 1 to 55.",
     ] = 30,
-    restart: Annotated[
-        bool,
-        "Run the command from the initial working directory instead of "
-        "where the last command ended.",
-    ] = False,
+    cwd: Annotated[
+        str,
+        "Directory to run the command in: absolute, or relative to the "
+        "initial directory, which is used when this is empty. To continue "
+        "where a command ended, pass the `cwd` of its result.",
+    ] = "",
 ) -> dict:
     """Run a bash command on this machine and return its output.
 
-    Each call is a new shell that starts where the last command ended; `cwd`
-    in the result is where this one ended. stdout and stderr are returned
-    separately; long output keeps its start and end. Background jobs keep
-    running after the command returns.
+    Each call is a new shell that starts in `cwd`; `cwd` in the result is
+    where the command ended. stdout and stderr are returned separately; long
+    output keeps its start and end. Background jobs keep running after the
+    command returns.
     """
-    global _running, _cwd
+    global _running
     bash_path = shutil.which("bash")
     if bash_path is None:
         return {"success": False, "error": "bash is not available on this machine"}
@@ -217,15 +227,17 @@ async def bash(
             "success": False,
             "error": f"{_running} commands are already running; try again later",
         }
-    if restart or _cwd is None or not _cwd.is_dir():
-        _cwd = WORKDIR
+    # The directory is an argument, not something the server remembers: the
+    # call the user approves then names where it runs, and a `cd` in another
+    # conversation cannot move it.
+    start = WORKDIR / Path(cwd).expanduser()
+    if not start.is_dir():
+        return {"success": False, "error": f"cwd is not a directory: {start}"}
     _running += 1
     try:
-        result = await _run(bash_path, command, timeout_seconds, _cwd)
+        return await _run(bash_path, command, timeout_seconds, start)
     finally:
         _running -= 1
-    _cwd = Path(result["cwd"])
-    return result
 
 
 async def _run(bash_path: str, command: str, timeout_seconds: int, cwd: Path) -> dict:

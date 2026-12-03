@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import websockets
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -118,8 +118,21 @@ async def run_forever(uri: str, token: str, command: list[str]) -> None:
         backoff = min(backoff * 2, MAX_BACKOFF)
 
 
+def warn_if_others_can_read(env_file: str) -> None:
+    """The token in `.env` is as good as a shell on this machine."""
+    if env_file and os.name == "posix" and os.stat(env_file).st_mode & 0o077:
+        logger.warning(
+            "%s holds the connector token and other users can read it; "
+            "run: chmod 600 %s",
+            env_file,
+            env_file,
+        )
+
+
 def main() -> None:
-    load_dotenv()
+    env_file = find_dotenv()
+    load_dotenv(env_file)
+    warn_if_others_can_read(env_file)
     uri = os.environ.get("LOCAL_CONNECTOR_URL")
     token = os.environ.get("LOCAL_CONNECTOR_TOKEN")
     if not uri or not token:

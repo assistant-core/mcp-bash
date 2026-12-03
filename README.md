@@ -18,7 +18,7 @@ python connector.py
 
 Then click **Refresh tools** in the admin: the assistant gets one tool, `bash`. Assistant Core offers a connector's tools only as the owner last refreshed them, so refresh again after changing `BASH_TOOL_NAME`, `BASH_SURFACES` or the server.
 
-You can also put both settings in a `.env` file (see `.env.example`). To connect a different stdio MCP server, pass its script: `python connector.py my_server.py`.
+You can also put both settings in a `.env` file (see `.env.example`); keep it readable only by you (`chmod 600 .env`), the connector warns otherwise. To connect a different stdio MCP server, pass its script: `python connector.py my_server.py`.
 
 ## Where the tool is offered
 
@@ -32,6 +32,10 @@ Assistant Core asks before every command unless a rule says otherwise, because t
 - The assistant's owner sets rules for everyone in the admin (**Approvals**): **Allow** `git status`, **Ask** for `docker`, **Block** `rm`. Block wins over Ask, Ask over Allow.
 
 A command line runs without asking only when every command in it is allowed: `git status && rm -rf x` still asks. Lines with `$(…)`, backticks, redirections or variables, and commands that run other commands (`sudo`, `bash -c`, `xargs`, `python`…), are never allowed by a command rule.
+
+**Ask** and **Block** rules are read the other way round: they apply wherever their words appear, so Block `rm` also refuses `/bin/rm`, `sudo rm` and `bash -c 'rm …'`. While the tool has such a rule, a line Assistant Core cannot read (substitutions, redirections, `sudo`, `find`…) always asks, whatever the user's permission mode. A rule matches words, not intent: a determined user can still spell a command so that no rule names it, and then it asks instead of being blocked. To keep people from running something at all, take it away on the machine (see below).
+
+An approval covers the exact call, its `cwd` included. A rule from **Don't ask again** covers the command in any directory.
 
 After updating this server, refresh tools in the admin once so Assistant Core sees the new definition.
 
@@ -64,6 +68,7 @@ The server only starts commands; it does not confine them. For anything beyond a
 - Run the connector as a dedicated user without `sudo`, owning only the directories the assistant should touch.
 - Better, run it in a rootless container with a read-only root filesystem and one writable volume, and restrict its outbound network if you can: commands can send anything they read to the internet.
 - Pass secrets with `BASH_PASS_ENV` only when a task needs them, and review `audit.jsonl`.
+- Commands run as the same user as the connector. They can read that user's files, `.env` and its connector token included, change `bash_server.py`, and edit `audit.jsonl`. If the assistant may have been misled into running something, regenerate the token in the admin; Assistant Core keeps its own record of every call in the conversation's trace.
 
 ## Keep it running on a server
 
@@ -87,13 +92,14 @@ tmux survives SSH disconnects, but not a server reboot, and nothing restarts the
 | Parameter | Description |
 |---|---|
 | `command` | Bash command to run |
-| `timeout_seconds` | 1–120, default 30 |
-| `restart` | Start from `BASH_WORKDIR` instead of where the last command ended |
+| `timeout_seconds` | 1–55, default 30 |
+| `cwd` | Directory to run in: absolute, or relative to `BASH_WORKDIR`, which is the default |
 
 Returns `stdout`, `stderr`, `exit_code`, `timed_out`, `truncated` and `cwd` (where the command ended).
 
-- The first command starts in `BASH_WORKDIR` (default: your home directory); each later one starts where the previous one ended, like a terminal. Environment variables, aliases and functions do not carry over: every call is a new shell. A command that times out keeps the directory it started in. This is a starting point, **not a sandbox**.
-- Commands see only a minimal environment (`PATH`, `HOME`, `USER`, `SHELL`, locale, `TERM`, `TMPDIR`, `TZ`), so secrets in your shell, including the connector token, never reach the assistant. Pass extra variables explicitly with `BASH_PASS_ENV=GITHUB_TOKEN,AWS_PROFILE`; anything you pass, the assistant can read.
+- Every call is a new shell in the directory it names, `BASH_WORKDIR` (default: your home directory) when it names none. Nothing carries over: not the directory, environment variables, aliases or functions. To continue where a command ended, the assistant passes that result's `cwd`. The server remembers no directory, so the call you approve says where it runs and another conversation cannot move it. `BASH_WORKDIR` is a starting point, **not a sandbox**.
+- Commands run at most 55 seconds: Assistant Core waits 60 for a tool, and a command still running when it gives up would look failed while it finishes. Start longer work in the background (`cmd > log 2>&1 &`) and check on it.
+- Commands get only a minimal environment (`PATH`, `HOME`, `USER`, `SHELL`, locale, `TERM`, `TMPDIR`, `TZ`), so secrets exported in your shell are not handed to them. That is not a wall: see *Limit what commands can reach*. Pass extra variables explicitly with `BASH_PASS_ENV=GITHUB_TOKEN,AWS_PROFILE`; anything you pass, the assistant can read.
 - stdin is closed, so commands that prompt for input fail instead of hanging.
 - On timeout the whole process group is killed. A process that starts its own session (`setsid`) can outlive it; there is no sandbox to stop that.
 - Background jobs keep running after the command returns; redirect their output (`cmd > log 2>&1 &`), since the result is returned as soon as bash exits.

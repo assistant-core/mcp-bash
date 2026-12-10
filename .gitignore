@@ -1,7 +1,14 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
+*.py[cod]
+.ruff_cache/
+.mypy_cache/
 .pytest_cache/
 audit.jsonl
 .claude
 .DS_Store
+
+*.log
